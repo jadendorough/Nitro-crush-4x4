@@ -10,6 +10,7 @@ class MultiplayerManager {
     this.connectTimeout = null;
 
     this.peerConfig = {
+      debug: 1,
       config: {
         iceServers: [
           { urls: 'stun:://google.com' },
@@ -50,6 +51,10 @@ class MultiplayerManager {
     });
 
     this.peer.on('connection', connection => {
+      if (this.connected || this.conn) {
+        connection.close();
+        return;
+      }
       this.conn = connection;
       this.setupConnection(localTruckId, trackId, modeId, onStatus);
     });
@@ -62,7 +67,6 @@ class MultiplayerManager {
       }
     });
   }
-
   joinRoom(code, localTruckId, onStatus) {
     this.cleanup();
     if (typeof Peer === 'undefined') {
@@ -83,20 +87,24 @@ class MultiplayerManager {
     this.peer = new Peer(this.peerConfig);
 
     this.peer.on('open', () => {
-      this.conn = this.peer.connect('nitro4x4-' + cleanCode, { reliable: true });
+      this.conn = this.peer.connect('nitro4x4-' + cleanCode, { reliable: false });
       this.setupConnection(localTruckId, null, null, onStatus);
 
       this.connectTimeout = setTimeout(() => {
         if (!this.connected) {
-          onStatus('Could not reach room ' + cleanCode + '. Check code or Wi-Fi.');
+          onStatus('Could not reach room ' + cleanCode + '. Check network or code.');
           this.cleanup();
         }
-      }, 10000);
+      }, 12000);
     });
 
     this.peer.on('error', err => {
       clearTimeout(this.connectTimeout);
-      onStatus('Room "' + cleanCode + '" not found (' + err.type + ')');
+      if (err.type === 'peer-unavailable') {
+        onStatus('Room "' + cleanCode + '" not found.');
+      } else {
+        onStatus('Connection error: ' + err.type);
+      }
     });
   }
 
@@ -125,11 +133,12 @@ class MultiplayerManager {
     this.conn.on('close', () => {
       this.connected = false;
       this.remoteState = null;
+      this.conn = null;
       onStatus('Rival disconnected.');
     });
 
     this.conn.on('error', err => {
-      onStatus('Connection error: ' + err);
+      onStatus('Data error: ' + err);
     });
   }
 

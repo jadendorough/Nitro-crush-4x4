@@ -115,6 +115,7 @@ window.Net = {
       if (this.onPlayerCount) this.onPlayerCount(total);
     });
   },
+
   joinRoom(code, onStatus) {
     if (typeof Peer === 'undefined') {
       if (onStatus) onStatus('ERROR: PeerJS missing in index.html!');
@@ -131,12 +132,13 @@ window.Net = {
 
     this.joinTimer = setTimeout(() => {
       if (!this.isOnline && onStatus) {
-        onStatus('Timed out joining ' + this.roomCode + ' — try same Wi-Fi or check code!');
+        onStatus('Timed out joining ' + this.roomCode + ' — try cellular data or check code!');
       }
-    }, 15000);
+    }, 25000);
 
     this.peer.on('open', () => {
-      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode, { reliable: true });
+      if (onStatus) onStatus('Found server, handshaking with ' + this.roomCode + '...');
+      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode);
 
       this.hostConn.on('data', (data) => {
         if (!data) return;
@@ -180,7 +182,6 @@ window.Net = {
       }
     });
   },
-
   startOnlineRace(trackIdx) {
     if (!this.isHost) return;
     const payload = {
