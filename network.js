@@ -10,6 +10,24 @@ window.Net = {
   remoteStates: {},
   onStartRace: null,
   onPlayerCount: null,
+  joinTimer: null,
+
+  iceConfig: {
+    iceServers: [
+      { urls: 'stun:://google.com' },
+      { urls: 'stun:://google.com' },
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      }
+    ]
+  },
 
   generateCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -32,9 +50,7 @@ window.Net = {
     this.roomCode = clean.length >= 2 ? clean : this.generateCode();
 
     if (onStatus) onStatus('Creating room ' + this.roomCode + '...');
-    this.peer = new Peer('nc4x4-' + this.roomCode, {
-      config: { iceServers: [{ urls: 'stun:://google.com' }] }
-    });
+    this.peer = new Peer('nc4x4-' + this.roomCode, { config: this.iceConfig });
 
     this.peer.on('open', () => {
       if (onCodeReady) onCodeReady(this.roomCode);
@@ -54,7 +70,7 @@ window.Net = {
     });
 
     this.peer.on('error', (err) => {
-      if (onStatus) onStatus('Error (' + err.type + ') - Try another code!');
+      if (onStatus) onStatus('Host Error (' + err.type + ') - Try another code!');
     });
   },
 
@@ -93,15 +109,23 @@ window.Net = {
     this.isHost = false;
     this.roomCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (onStatus) onStatus('Joining ' + this.roomCode + '...');
-    this.peer = new Peer({
-      config: { iceServers: [{ urls: 'stun:://google.com' }] }
-    });
+    this.peer = new Peer({ config: this.iceConfig });
+
+    this.joinTimer = setTimeout(() => {
+      if (!this.isOnline && onStatus) {
+        onStatus('No response from ' + this.roomCode + ' — make sure Host created it first!');
+      }
+    }, 6000);
 
     this.peer.on('open', () => {
-      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode);
+      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode, { reliable: true });
       this.hostConn.on('data', (data) => {
-        if (data.type === 'full') { if (onStatus) onStatus('Room is full (4/4)!'); this.cleanup(); }
-        else if (data.type === 'welcome') {
+        if (data.type === 'full') {
+          clearTimeout(this.joinTimer);
+          if (onStatus) onStatus('Room is full (4/4)!');
+          this.cleanup();
+        } else if (data.type === 'welcome') {
+          clearTimeout(this.joinTimer);
           this.isOnline = true;
           this.mySlot = data.slot;
           this.fairMode = data.fairMode;
@@ -114,10 +138,25 @@ window.Net = {
           this.remoteStates[data.slot] = data;
         }
       });
-      this.hostConn.on('error', () => { if (onStatus) onStatus('Connection failed - Check code!'); });
-      this.hostConn.on('close', () => { if (onStatus) onStatus('Host closed room'); this.cleanup(); });
+      this.hostConn.on('error', () => {
+        clearTimeout(this.joinTimer);
+        if (onStatus) onStatus('Connection failed - Check code!');
+      });
+      this.hostConn.on('close', () => {
+        clearTimeout(this.joinTimer);
+        if (onStatus) onStatus('Host closed room');
+        this.cleanup();
+      });
     });
-    this.peer.on('error', (err) => { if (onStatus) onStatus('Error: ' + err.type); });
+
+    this.peer.on('error', (err) => {
+      clearTimeout(this.joinTimer);
+      if (err.type === 'peer-unavailable') {
+        if (onStatus) onStatus('Room ' + this.roomCode + ' not found! Host must create it first.');
+      } else if (onStatus) {
+        onStatus('Error: ' + err.type);
+      }
+    });
   },
 
   startOnlineRace(trackIdx) {
@@ -139,6 +178,7 @@ window.Net = {
   },
 
   cleanup() {
+    clearTimeout(this.joinTimer);
     this.conns.forEach(c => c.close());
     this.conns = [];
     if (this.hostConn) { this.hostConn.close(); this.hostConn = null; }
@@ -212,4 +252,3 @@ Net.onStartRace = () => {
   const startBtn = document.getElementById('btn-race');
   if (startBtn) startBtn.click();
 };
-  
