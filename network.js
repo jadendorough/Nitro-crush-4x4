@@ -17,7 +17,7 @@ window.Net = {
     iceServers: [
       { urls: 'stun:://google.com' },
       { urls: 'stun:://google.com' },
-      { urls: 'stun:://google.com' },
+      { urls: 'stun:://cloudflare.com' },
       {
         urls: 'turn:openrelay.metered.ca:80',
         username: 'openrelayproject',
@@ -74,8 +74,8 @@ window.Net = {
         conn.on('open', () => { conn.send({ type: 'full' }); conn.close(); });
         return;
       }
-      const slot = this.conns.length + 1;
-      conn.slot = slot;
+      const usedSlots = this.conns.map(c => c.slot);
+      conn.slot = [1, 2, 3].find(s => !usedSlots.includes(s));
       this.conns.push(conn);
       this.setupHostConn(conn, onStatus);
     });
@@ -88,7 +88,6 @@ window.Net = {
       }
     });
   },
-
   setupHostConn(conn, onStatus) {
     conn.on('open', () => {
       conn.send({ type: 'welcome', slot: conn.slot, fairMode: this.fairMode });
@@ -138,7 +137,7 @@ window.Net = {
 
     this.peer.on('open', () => {
       if (onStatus) onStatus('Found server, handshaking with ' + this.roomCode + '...');
-      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode);
+      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode, { reliable: false });
 
       this.hostConn.on('data', (data) => {
         if (!data) return;
@@ -182,119 +181,45 @@ window.Net = {
       }
     });
   },
-  startOnlineRace(trackIdx) {
+
+  startRace(trackIndex) {
     if (!this.isHost) return;
     const payload = {
       type: 'start',
-      trackIdx,
+      track: trackIndex || 0,
       fairMode: this.fairMode,
-      totalPlayers: this.conns.length + 1
+      playerCount: this.conns.length + 1
     };
     this.broadcast(payload);
     if (this.onStartRace) this.onStartRace(payload);
   },
 
-  broadcast(payload, skipSlot = -1) {
-    this.conns.forEach(c => {
-      if (c.open && c.slot !== skipSlot) c.send(payload);
-    });
-  },
-
   sendState(state) {
     if (!this.isOnline) return;
-    state.type = 'state';
-    state.slot = this.mySlot;
-    if (this.isHost) this.broadcast(state);
-    else if (this.hostConn && this.hostConn.open) this.hostConn.send(state);
+    const msg = Object.assign({ type: 'state', slot: this.mySlot }, state);
+    if (this.isHost) {
+      this.broadcast(msg);
+    } else if (this.hostConn && this.hostConn.open) {
+      this.hostConn.send(msg);
+    }
   },
 
-  startSyncLoop(getMyTruckState, onRemoteUpdate) {
-    clearInterval(this.syncInterval);
-    this.syncInterval = setInterval(() => {
-      if (!this.isOnline) return;
-      if (getMyTruckState) {
-        const myState = getMyTruckState();
-        if (myState) this.sendState(myState);
-      }
-      if (onRemoteUpdate) {
-        onRemoteUpdate(this.remoteStates);
-      }
-    }, 50);
+  broadcast(data, excludeSlot) {
+    this.conns.forEach(c => {
+      if (c.open && c.slot !== excludeSlot) c.send(data);
+    });
   },
 
   cleanup() {
     clearTimeout(this.joinTimer);
     clearInterval(this.syncInterval);
-    this.conns.forEach(c => c.close());
+    this.conns.forEach(c => { try { c.close(); } catch (e) {} });
     this.conns = [];
-    if (this.hostConn) { this.hostConn.close(); this.hostConn = null; }
-    if (this.peer) { this.peer.destroy(); this.peer = null; }
+    if (this.hostConn) { try { this.hostConn.close(); } catch (e) {} this.hostConn = null; }
+    if (this.peer) { try { this.peer.destroy(); } catch (e) {} this.peer = null; }
+    this.isHost = false;
     this.isOnline = false;
+    this.mySlot = 0;
     this.remoteStates = {};
   }
-};
-
-window.addEventListener('DOMContentLoaded', () => {
-  const lobby = document.createElement('div');
-  lobby.id = 'online-lobby';
-  lobby.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(15,23,42,0.96);z-index:9999;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-family:sans-serif;padding:20px;text-align:center;';
-  lobby.innerHTML = `
-    <h2 style="color:#38bdf8;margin-bottom:6px;">ONLINE MULTIPLAYER (2-4P)</h2>
-    <div id="net-status" style="color:#facc15;font-size:14px;margin-bottom:10px;">Set a code to host, or enter a friend's code</div>
-    <label style="margin-bottom:10px;font-size:14px;">
-      <input type="checkbox" id="fair-toggle" checked> Balanced Stats (Fair Stock Trucks)
-    </label>
-    <input id="host-code-input" placeholder="SET CUSTOM CODE (OPTIONAL)" maxlength="8" style="padding:10px;border-radius:8px;border:1px solid #475569;text-align:center;text-transform:uppercase;width:230px;margin-bottom:8px;font-size:15px;">
-    <button id="btn-host" style="padding:12px 24px;background:#22c55e;border:none;border-radius:8px;color:#000;font-weight:bold;margin-bottom:6px;width:230px;">CREATE ROOM</button>
-    <div id="room-display" style="font-size:24px;font-weight:bold;letter-spacing:4px;color:#38bdf8;margin-bottom:6px;"></div>
-    <button id="btn-net-start" style="display:none;padding:12px 24px;background:#f59e0b;border:none;border-radius:8px;color:#000;font-weight:bold;margin-bottom:12px;width:230px;">START RACE NOW</button>
-    <hr style="width:200px;border-color:#334155;margin-bottom:12px;">
-    <input id="join-input" placeholder="ENTER ROOM CODE" maxlength="8" style="padding:10px;border-radius:8px;border:1px solid #475569;text-align:center;text-transform:uppercase;width:230px;margin-bottom:8px;font-size:15px;">
-    <button id="btn-join" style="padding:12px 24px;background:#38bdf8;border:none;border-radius:8px;color:#000;font-weight:bold;margin-bottom:14px;width:230px;">JOIN ROOM</button>
-    <button id="btn-close-lobby" style="padding:8px 18px;background:#475569;border:none;border-radius:6px;color:#fff;">BACK</button>
-  `;
-  document.body.appendChild(lobby);
-
-  const openBtn = document.createElement('button');
-  openBtn.id = 'btn-open-online';
-  openBtn.textContent = '🌐 ONLINE';
-  openBtn.style.cssText = 'position:fixed;top:12px;left:12px;z-index:9000;padding:10px 14px;background:#0284c7;color:#fff;border:2px solid #38bdf8;border-radius:8px;font-weight:bold;font-size:13px;';
-  openBtn.onclick = () => { lobby.style.display = 'flex'; };
-  document.body.appendChild(openBtn);
-
-  const statusEl = document.getElementById('net-status');
-  const startBtn = document.getElementById('btn-net-start');
-
-  Net.onPlayerCount = (total) => {
-    startBtn.style.display = (Net.isHost && total >= 2) ? 'block' : 'none';
-  };
-
-  document.getElementById('btn-host').onclick = () => {
-    const mode = document.getElementById('fair-toggle').checked ? 'balanced' : 'garage';
-    const custom = document.getElementById('host-code-input').value;
-    Net.hostRoom(mode, custom, (code) => {
-      document.getElementById('room-display').textContent = 'CODE: ' + code;
-    }, (msg) => { statusEl.textContent = msg; });
-  };
-
-  startBtn.onclick = () => { Net.startOnlineRace(0); };
-
-  document.getElementById('btn-join').onclick = () => {
-    const code = document.getElementById('join-input').value;
-    if (code.trim().length >= 2) Net.joinRoom(code, (msg) => { statusEl.textContent = msg; });
-  };
-
-  document.getElementById('btn-close-lobby').onclick = () => {
-    Net.cleanup();
-    startBtn.style.display = 'none';
-    document.getElementById('room-display').textContent = '';
-    lobby.style.display = 'none';
-  };
-});
-
-Net.onStartRace = () => {
-  const lobby = document.getElementById('online-lobby');
-  if (lobby) lobby.style.display = 'none';
-  const startBtn = document.getElementById('btn-race');
-  if (startBtn) startBtn.click();
 };

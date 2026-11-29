@@ -15,6 +15,7 @@ class MultiplayerManager {
         iceServers: [
           { urls: 'stun:://google.com' },
           { urls: 'stun:://google.com' },
+          { urls: 'stun:://google.com' },
           { urls: 'stun:stun.relay.metered.ca:80' }
         ]
       }
@@ -87,7 +88,7 @@ class MultiplayerManager {
     this.peer = new Peer(this.peerConfig);
 
     this.peer.on('open', () => {
-      this.conn = this.peer.connect('nitro4x4-' + cleanCode, { reliable: false });
+      this.conn = this.peer.connect('nitro4x4-' + cleanCode, { reliable: true });
       this.setupConnection(localTruckId, null, null, onStatus);
 
       this.connectTimeout = setTimeout(() => {
@@ -95,7 +96,7 @@ class MultiplayerManager {
           onStatus('Could not reach room ' + cleanCode + '. Check network or code.');
           this.cleanup();
         }
-      }, 12000);
+      }, 15000);
     });
 
     this.peer.on('error', err => {
