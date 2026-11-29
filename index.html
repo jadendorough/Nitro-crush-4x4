@@ -69,7 +69,7 @@ button.sec{background:#1e293b;border:1px solid #334155}
   <div class="ctrl ctrl-l"><div class="pad" id="btn-left">LEFT</div><div class="pad" id="btn-right">RIGHT</div></div>
   <div class="ctrl ctrl-r"><div class="pad" id="btn-brake" style="border-color:#f87171">BRK</div><div class="pad" id="btn-nitro" style="border-color:#38bdf8">N2O</div></div>
   </div>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://unpkg.com"></script>
   <script src="engine3d.js"></script>
   <script src="world.js"></script>
   <script src="truck.js"></script>
@@ -78,6 +78,57 @@ button.sec{background:#1e293b;border:1px solid #334155}
   <script src="game.js"></script>
   <script src="music.js"></script>
   <script src="customizer.js"></script>
-  <script src="https://unpkg.com"></script><script src="menu.js"></script>
+  <script src="menu.js"></script>
+
+  <script>
+  (function () {
+    // 1. Start race when Host presses START RACE
+    window.onOnlineStart = function (payload) {
+      if (window.Network && typeof Network.onStart === 'function') Network.onStart(payload);
+      const btn = document.querySelector('#startBtn, #start-btn, .start-btn, button[onclick*="start"]');
+      if (btn) btn.click();
+      else if (typeof window.startGame === 'function') window.startGame(payload);
+    };
+
+    // 2. Forward incoming multiplayer data to network.js or game objects
+    window.onOnlineData = function (peerId, d) {
+      if (window.Network && typeof Network.onData === 'function') {
+        return Network.onData(peerId, d);
+      }
+      if (!d || d.type !== 'state') return;
+      const rm = window.raceManager || window.game?.raceManager || window.race;
+      const trucks = rm?.trucks || rm?.racers || window.trucks;
+      if (!Array.isArray(trucks)) return;
+
+      const remote = trucks[d.index];
+      if (remote && remote !== (rm.player || window.player)) {
+        remote.x = d.x;
+        remote.y = d.y ?? remote.y;
+        remote.z = d.z;
+        remote.yaw = remote.rot = d.rot;
+        remote.speed = d.speed ?? remote.speed;
+        remote.nitro = d.nitro ?? remote.nitro;
+      }
+    };
+
+    // 3. Auto-send local truck state 20x/sec while connected
+    setInterval(function () {
+      if (!window.OnlineMenu || !OnlineMenu.isConnected()) return;
+      const rm = window.raceManager || window.game?.raceManager || window.race;
+      const p = rm?.player || rm?.trucks?.[OnlineMenu.getPlayerIndex()] || window.player;
+      if (!p) return;
+
+      OnlineMenu.sendState({
+        x: p.x,
+        y: p.y || 0,
+        z: p.z,
+        rot: p.yaw ?? p.rot ?? 0,
+        speed: p.speed || 0,
+        nitro: p.nitro || 0
+      });
+    }, 50);
+  })();
+  </script>
+</body>
 </body>
 </html>
