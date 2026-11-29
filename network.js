@@ -57,6 +57,7 @@ window.Net = {
       if (onStatus) onStatus('Error (' + err.type + ') - Try another code!');
     });
   },
+
   setupHostConn(conn, onStatus) {
     conn.on('open', () => {
       conn.send({ type: 'welcome', slot: conn.slot, fairMode: this.fairMode });
@@ -83,7 +84,6 @@ window.Net = {
       if (this.onPlayerCount) this.onPlayerCount(total);
     });
   },
-
   joinRoom(code, onStatus) {
     if (typeof Peer === 'undefined') {
       if (onStatus) onStatus('ERROR: PeerJS missing in index.html!');
@@ -98,14 +98,14 @@ window.Net = {
     });
 
     this.peer.on('open', () => {
-      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode, { reliable: false });
+      this.hostConn = this.peer.connect('nc4x4-' + this.roomCode);
       this.hostConn.on('data', (data) => {
         if (data.type === 'full') { if (onStatus) onStatus('Room is full (4/4)!'); this.cleanup(); }
         else if (data.type === 'welcome') {
           this.isOnline = true;
           this.mySlot = data.slot;
           this.fairMode = data.fairMode;
-          if (onStatus) onStatus(`Joined! Waiting for Host to start...`);
+          if (onStatus) onStatus('Joined! Waiting for Host to start...');
         } else if (data.type === 'count') {
           if (onStatus) onStatus(`In Lobby (${data.total}/4) - Waiting for Host...`);
         } else if (data.type === 'start') {
@@ -114,6 +114,7 @@ window.Net = {
           this.remoteStates[data.slot] = data;
         }
       });
+      this.hostConn.on('error', () => { if (onStatus) onStatus('Connection failed - Check code!'); });
       this.hostConn.on('close', () => { if (onStatus) onStatus('Host closed room'); this.cleanup(); });
     });
     this.peer.on('error', (err) => { if (onStatus) onStatus('Error: ' + err.type); });
@@ -211,3 +212,4 @@ Net.onStartRace = () => {
   const startBtn = document.getElementById('btn-race');
   if (startBtn) startBtn.click();
 };
+  
