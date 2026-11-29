@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Monster 4x4: Canyon Circuit</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #1a0f0a;
+    font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  }
+  #game-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* HUD */
+  #hud {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    padding: 12px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .hud-group {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .hud-pill {
+    background: rgba(20, 12, 8, 0.72);
+    border: 2px solid rgba(255, 168, 52, 0.65);
+    border-radius: 12px;
+    padding: 6px 14px;
+    color: #fff;
+    font-weight: 800;
+    font-size: 15px;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+    backdrop-filter: blur(4px);
+  }
+  .hud-pill span {
+    color: #ffb84d;
+  }
+  #nitro-bar-wrap {
+    width: 140px;
+    height: 22px;
+    background: rgba(20, 12, 8, 0.8);
+    border: 2px solid #00d2ff;
+    border-radius: 11px;
+    overflow: hidden;
+    position: relative;
+  }
+  #nitro-bar-fill {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, #0077ff, #00f2ff);
+    transition: width 0.08s linear;
+  }
+  #nitro-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    color: #fff;
+    text-shadow: 0 1px 3px #000;
+  }
+
+  /* Multi-touch Controls */
+  .controls-zone {
+    position: fixed;
+    bottom: 18px;
+    display: flex;
+    gap: 14px;
+    z-index: 15;
+  }
+  #left-controls {
+    left: 18px;
+  }
+  #right-controls {
+    right: 18px;
+    align-items: flex-end;
+  }
+  .touch-btn {
+    width: 74px;
+    height: 74px;
+    border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, 0.55);
+    background: rgba(25, 18, 14, 0.58);
+    color: #fff;
+    font-size: 24px;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(4px);
+    cursor: pointer;
+  }
+  .touch-btn.active {
+    transform: scale(0.92);
+    background: rgba(255, 165, 0, 0.78);
+    border-color: #fff;
+  }
+  #btn-gas {
+    width: 84px;
+    height: 84px;
+    border-color: #4cd964;
+    background: rgba(30, 120, 50, 0.6);
+    font-size: 16px;
+  }
+  #btn-gas.active {
+    background: rgba(76, 217, 100, 0.85);
+  }
+  #btn-brake {
+    width: 66px;
+    height: 66px;
+    border-color: #ff3b30;
+    background: rgba(140, 30, 30, 0.6);
+    font-size: 14px;
+  }
+  #btn-brake.active {
+    background: rgba(255, 59, 48, 0.85);
+  }
+  #btn-nitro {
+    width: 74px;
+    height: 74px;
+    border-color: #00d2ff;
+    background: rgba(0, 110, 180, 0.65);
+    font-size: 14px;
+  }
+  #btn-nitro.active {
+    background: rgba(0, 210, 255, 0.9);
+  }
+
+  /* Center Banner & Garage Modal */
+  #banner-msg {
+    position: fixed;
+    top: 24%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 38px;
+    font-weight: 900;
+    color: #ffcc33;
+    text-shadow: 0 4px 16px rgba(0,0,0,0.9);
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    text-align: center;
+  }
+
+  #garage-modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(12, 7, 4, 0.85);
+    backdrop-filter: blur(6px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 30;
+    padding: 16px;
+  }
+  .garage-card {
+    background: linear-gradient(160deg, #2b1910, #170d08);
+    border: 3px solid #ff9900;
+    border-radius: 18px;
+    padding: 20px;
+    width: 100%;
+    max-width: 440px;
+    color: #fff;
+    box-shadow: 0 14px 40px rgba(0,0,0,0.85);
+  }
+  .garage-header {
+    text-align: center;
+    margin-bottom: 14px;
+  }
+  .garage-header h2 {
+    font-size: 24px;
+    color: #ffb84d;
+    letter-spacing: 1px;
+  }
+  .garage-header p {
+    font-size: 14px;
+    color: #ddd;
+    margin-top: 4px;
+  }
+  .garage-cash {
+    text-align: center;
+    font-size: 20px;
+    font-weight: 900;
+    color: #55ff77;
+    margin-bottom: 14px;
+  }
+  .upgrade-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 184, 77, 0.25);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .upgrade-info h4 {
+    font-size: 15px;
+    color: #fff;
+  }
+  .upgrade-info small {
+    color: #bbb;
+    font-size: 12px;
+  }
+  .upgrade-btn {
+    background: #ff9900;
+    color: #1a0d00;
+    border: none;
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-weight: 900;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .upgrade-btn:disabled {
+    background: #555;
+    color: #999;
+    cursor: not-allowed;
+  }
+  #next-race-btn {
+    width: 100%;
+    margin-top: 10px;
+    padding: 14px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(90deg, #28cd41, #19a830);
+    color: #fff;
+    font-size: 18px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(40, 205, 65, 0.4);
+  }
+</style>
+</head>
+<body>
+
+<canvas id="game-canvas"></canvas>
+
+<div id="hud">
+  <div class="hud-group">
+    <div class="hud-pill">POS <span id="hud-pos">1/4</span></div>
+    <div class="hud-pill">LAP <span id="hud-lap">1/3</span></div>
+    <div class="hud-pill">CASH <span id="hud-cash">$0</span></div>
+  </div>
+  <div class="hud-group">
+    <div id="nitro-bar-wrap">
+      <div id="nitro-bar-fill"></div>
+      <div id="nitro-label">NITRO</div>
+    </div>
+  </div>
+</div>
+
+<div id="banner-msg"></div>
+
+<div id="left-controls" class="controls-zone">
+  <div id="btn-left" class="touch-btn">◀</div>
+  <div id="btn-right" class="touch-btn">▶</div>
+</div>
+
+<div id="right-controls" class="controls-zone">
+  <div id="btn-brake" class="touch-btn">BRAKE</div>
+  <div id="btn-nitro" class="touch-btn">NITRO</div>
+  <div id="btn-gas" class="touch-btn">GAS</div>
+</div>
+
+<div id="garage-modal">
+  <div class="garage-card">
+    <div class="garage-header">
+      <h2 id="finish-title">RACE COMPLETE!</h2>
+      <p id="finish-subtitle">1st Place Bonus: +$250</p>
+    </div>
+    <div class="garage-cash">Available Cash: <span id="garage-cash-val">$0</span></div>
+
+    <div class="upgrade-row">
+      <div class="upgrade-info">
+        <h4>Top Speed <span id="lvl-speed">(Lv 1)</span></h4>
+        <small>Increases max engine power</small>
+      </div>
+      <button id="buy-speed" class="upgrade-btn">$150</button>
+    </div>
+
+    <div class="upgrade-row">
+      <div class="upgrade-info">
+        <h4>Nitro Power <span id="lvl-nitro">(Lv 1)</span></h4>
+        <small>Stronger boost & faster recharge</small>
+      </div>
+      <button id="buy-nitro" class="upgrade-btn">$150</button>
+    </div>
+
+    <div class="upgrade-row">
+      <div class="upgrade-info">
+        <h4>Jump & Suspension <span id="lvl-jump">(Lv 1)</span></h4>
+        <small>Higher ramp launches & bouncier shocks</small>
+      </div>
+      <button id="buy-jump" class="upgrade-btn">$150</button>
+    </div>
+
+    <button id="next-race-btn">NEXT RACE ▶</button>
+  </div>
+</div>
+
+<script src="https://cloudflare.com"></script>
+<script>
+(() => {
+  // --- SCENE & RENDERER ---
+  const canvas = document.getElementById('game-canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xd96b27);
+  scene.fog = new THREE.FogExp2(0xd96b27, 0.0022);
+
+  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 650);
+
+  // --- SUNSET LIGHTING ---
+  const hemiLight = new THREE.HemisphereLight(0xffb469, 0x5c2c16, 0.85);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xff9e44, 1.5);
+  sunLight.position.set(120, 140, -100);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.width = 2048;
+  sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 500;
+  const d = 180;
+  sunLight.shadow.camera.left = -d;
+  sunLight.shadow.camera.right = d;
+  sunLight.shadow.camera.top = d;
+  sunLight.shadow.camera.bottom = -d;
+  scene.add(sunLight);
+
+  // Sunset Sun Disc
+  const sunDisc = new THREE.Mesh(
+    new THREE.SphereGeometry(28, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xffdd66, fog: false })
+  );
+  sunDisc.position.set(220, 120, -280);
+  scene.add(sunDisc);
+
+  // --- DESERT GROUND ---
+  const groundMat = new THREE.MeshStandardMaterial({ color: 0xc86428, roughness: 0.95 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.15;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // --- CIRCUIT TRACK DEFINITION (CLOSED SPLINE) ---
+  const waypoints = [
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, -90),
+    new THREE.Vector3(45, 0, -160),
+    new THREE.Vector3(135, 0, -170),
+    new THREE.Vector3(195, 0, -110),
+    new THREE.Vector3(185, 0, -20),
+    new THREE.Vector3(115, 0, 35),
+    new THREE.Vector3(145, 0, 115),
+    new THREE.Vector3(85, 0, 175),
+    new THREE.Vector3(-10, 0, 155),
+    new THREE.Vector3(-45, 0, 80)
+  ];
