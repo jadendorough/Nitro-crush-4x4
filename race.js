@@ -2,7 +2,7 @@ class RaceManager {
   constructor(world, trucks, onPopup, onFinish, sfx) {
     this.world = world;
     this.trucks = trucks || [];
-    this.player = this.trucks[0] || null;
+    this.player = this.trucks.find(t => t.isPlayer && !t.isRemote) || this.trucks[0] || null;
     this.onPopup = onPopup || (() => {});
     this.onFinish = onFinish || (() => {});
     this.sfx = sfx || null;
@@ -14,6 +14,30 @@ class RaceManager {
     this.lastAir = 0;
     this.wasGrounded = true;
     this.offWarnTimer = 0;
+
+    this.hud = {
+      lap: document.getElementById('hud-lap'),
+      cash: document.getElementById('hud-cash'),
+      pos: document.getElementById('hud-pos'),
+      mph: document.getElementById('hud-mph')
+    };
+
+    for (const t of this.trucks) {
+      t.lap = t.lap || 1;
+      t._prevLap = t.lap;
+      t._prevProg = t.segProgress || 0;
+    }
+  }
+
+  getTrackLength() {
+    if (!this.world) return 0;
+    if (this.world.trackLength) return this.world.trackLength;
+    if (this.world.totalLength) return this.world.totalLength;
+    if (Array.isArray(this.world.segments) && this.world.segments.length > 0) {
+      const segLen = this.world.segLen || this.world.segmentLength || 20;
+      return this.world.segments.length * segLen;
+    }
+    return 0;
   }
 
   update(dt, engine, input) {
@@ -22,6 +46,7 @@ class RaceManager {
 
     const safeInput = input || {};
     const playerProg = this.player.segProgress || 0;
+    const trackLen = this.getTrackLength();
 
     for (const t of this.trucks) {
       if (t.isRemote && t.netTarget) {
@@ -29,16 +54,42 @@ class RaceManager {
         t.x += ((t.netTarget.x ?? t.x) - t.x) * netLerp;
         t.y += ((t.netTarget.y ?? t.y) - t.y) * netLerp;
         t.z += ((t.netTarget.z ?? t.z) - t.z) * netLerp;
-        t.yaw += ((t.netTarget.yaw ?? t.yaw) - t.yaw) * netLerp;
+
+        let yawDiff = (t.netTarget.yaw ?? t.yaw) - t.yaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        t.yaw += yawDiff * netLerp;
+
         t.lap = t.netTarget.lap ?? t.lap;
         t.segProgress = t.netTarget.segProgress ?? t.segProgress;
         continue;
       }
+
+      const prevProg = t.segProgress || 0;
+      const prevLap = t.lap || 1;
+
       if (typeof t.update === 'function') {
         t.update(dt, this.world, safeInput, playerProg);
       }
-    }
 
+      const newProg = t.segProgress || 0;
+
+      if ((t.lap || 1) > prevLap) {
+        if (t === this.player && t.lap <= this.totalLaps) {
+          this.onPopup(`LAP ${t.lap}/${this.totalLaps}`);
+        }
+      } else if (trackLen > 0) {
+        const wrappedAround = (prevProg > trackLen * 0.7) && (newProg < trackLen * 0.3);
+        const passedContinuous = Math.floor(newProg / trackLen) > Math.floor(prevProg / trackLen);
+
+        if (wrappedAround || passedContinuous) {
+          t.lap = prevLap + 1;
+          if (t === this.player && t.lap <= this.totalLaps) {
+            this.onPopup(`LAP ${t.lap}/${this.totalLaps}`);
+          }
+        }
+      }
+    }
     const n2o = Boolean(safeInput.nitro && (this.player.nitro || 0) > 2 && !safeInput.brake);
     if (this.sfx && typeof this.sfx.updateEngine === 'function') {
       this.sfx.updateEngine(this.player.speed || 0, n2o);
@@ -82,6 +133,19 @@ class RaceManager {
       }
     }
 
+    if (this.hud.lap) {
+      this.hud.lap.textContent = `${Math.min(this.player.lap || 1, this.totalLaps)}/${this.totalLaps}`;
+    }
+    if (this.hud.cash) {
+      this.hud.cash.textContent = this.raceCash;
+    }
+    if (this.hud.pos) {
+      this.hud.pos.textContent = `${this.getRank()}/${this.trucks.length}`;
+    }
+    if (this.hud.mph) {
+      this.hud.mph.textContent = Math.round(Math.abs(this.player.speed || 0) * 2.2);
+    }
+
     if (engine.cam) {
       const px = this.player.x || 0;
       const py = this.player.y || 0;
@@ -122,9 +186,11 @@ class RaceManager {
 
   getRank() {
     let rank = 1;
-    const pProg = this.player ? (this.player.segProgress || 0) : 0;
-    for (let i = 1; i < this.trucks.length; i++) {
-      if ((this.trucks[i].segProgress || 0) > pProg) rank++;
+    const pScore = ((this.player?.lap || 1) * 100000) + (this.player?.segProgress || 0);
+    for (const t of this.trucks) {
+      if (t === this.player) continue;
+      const tScore = ((t.lap || 1) * 100000) + (t.segProgress || 0);
+      if (tScore > pScore) rank++;
     }
     return rank;
   }
