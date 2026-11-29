@@ -1,3 +1,15 @@
+if (!Object.prototype.at) {
+  Object.defineProperty(Object.prototype, 'at', {
+    value: function(n) {
+      n = Math.trunc(n) || 0;
+      if (n < 0 && this.length) n += this.length;
+      return Reflect.get(this, n);
+    },
+    writable: true,
+    configurable: true
+  });
+}
+
 class SoundFX {
   constructor() {
     this.sfxEnabled = true;
@@ -149,7 +161,7 @@ class SoundFX {
 
   startMusic() {
     if (this.musicTimer) return;
-    const riff = [82.41, 82.41, 98.00, 82.41, 110.00, 82.41, 123.47, 110.00];
+    const riff = new Array(82.41, 82.41, 98.00, 82.41, 110.00, 82.41, 123.47, 110.00);
     this.musicTimer = setInterval(() => {
       if (!this.musicEnabled || !this.ctx || this.ctx.state !== 'running') return;
       const now = this.ctx.currentTime;
@@ -159,7 +171,7 @@ class SoundFX {
       const bFilt = this.ctx.createBiquadFilter();
       const bGain = this.ctx.createGain();
       bass.type = 'sawtooth';
-      bass.frequency.setValueAtTime(riff[step], now);
+      bass.frequency.setValueAtTime(riff.at(step), now);
       bFilt.type = 'lowpass';
       bFilt.frequency.setValueAtTime(340, now);
       bGain.gain.setValueAtTime(0.065, now);
@@ -200,20 +212,21 @@ class SoundFX {
     }
   }
 }
-const MODES = [
+
+const MODES = new Array(
   { id: 'campaign', name: 'CAMPAIGN', desc: 'World Circuit' },
   { id: 'quick', name: 'QUICK RACE', desc: 'Pick Any Track' },
   { id: 'multi', name: 'MULTIPLAYER', desc: '2P Showdown' }
-];
+);
 
-const DIFFS = [
+const DIFFS = new Array(
   { id: 'rookie', name: 'ROOKIE', skill: 0.80 },
   { id: 'pro', name: 'PRO', skill: 0.92 },
   { id: 'elite', name: 'ELITE', skill: 1.02 },
   { id: 'player', name: 'PLAYER AI', skill: 0.96 }
-];
+);
 
-const TRUCKS = [
+const TRUCKS = new Array(
   { name: 'CRUSHER X',    style: 'crusher',     body: '#e63946', trim: '#ffd166', spd: 1.00, acc: 1.05, nit: 1.00 },
   { name: 'APEX TITAN',   style: 'titan',       body: '#00b4d8', trim: '#ffffff', spd: 1.08, acc: 0.95, nit: 1.05 },
   { name: 'VENOM RIG',    style: 'venom',       body: '#70e000', trim: '#111111', spd: 0.96, acc: 1.12, nit: 1.12 },
@@ -223,7 +236,7 @@ const TRUCKS = [
   { name: 'GLACIER KING', style: 'glacier',     body: '#e2e8f0', trim: '#0284c7', spd: 1.05, acc: 1.04, nit: 1.04 },
   { name: 'IRON MAMMOTH', style: 'mammoth',     body: '#b91c1c', trim: '#f59e0b', spd: 1.03, acc: 1.10, nit: 1.00 },
   { name: 'HYPER VIPER',  style: 'viper',       body: '#9333ea', trim: '#22d3ee', spd: 1.10, acc: 0.98, nit: 1.15 }
-];
+);
 
 const SAVE_KEY = 'nitro_crush_4x4_v3';
 let save = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') || {
@@ -243,7 +256,7 @@ let race = null;
 let lastTime = performance.now();
 let mpTurn = 1;
 let showdown = { p1Rank: null, p1Time: 0, raceTimer: 0 };
-
+const remotePeers = new Map();
 function showPopup(text, ms = 1800) {
   const el = document.getElementById('popup');
   if (!el) return;
@@ -259,7 +272,7 @@ function setupPauseUI() {
   pauseBtn.id = 'btn-pause';
   pauseBtn.textContent = 'II';
   Object.assign(pauseBtn.style, {
-    position: 'fixed', top: '12px', right: '12px', zIndex: '999',
+    position: 'fixed', top: '48px', right: '12px', zIndex: '999',
     width: '40px', height: '40px', borderRadius: '10px', border: '2px solid #f59e0b',
     background: 'rgba(15,23,42,0.88)', color: '#fff', fontWeight: '900',
     fontSize: '15px', cursor: 'pointer', display: 'none'
@@ -346,7 +359,11 @@ function setupPauseUI() {
     input.nitro = false;
     mpTurn = 1;
     race = null;
+    remotePeers.clear();
+    if (typeof Net !== 'undefined' && Net.stopSyncLoop) Net.stopSyncLoop();
     pauseBtn.style.display = 'none';
+    const onlineBtn = document.getElementById('btn-open-online');
+    if (onlineBtn) onlineBtn.style.display = 'block';
     document.getElementById('hud')?.classList.add('hidden');
     document.getElementById('menu')?.classList.remove('hidden');
     renderMenu();
@@ -354,6 +371,28 @@ function setupPauseUI() {
 }
 function renderMenu() {
   setupPauseUI();
+
+  const onlineBtn = document.getElementById('btn-open-online');
+  if (onlineBtn) {
+    Object.assign(onlineBtn.style, {
+      position: 'static',
+      display: 'block',
+      margin: '0 auto 8px auto',
+      width: 'fit-content'
+    });
+  }
+
+  const custBtn = document.getElementById('btn-paint-shop');
+  const raceBtn = document.getElementById('btn-race');
+  if (custBtn && raceBtn && raceBtn.parentElement && raceBtn.parentElement.parentElement) {
+    Object.assign(custBtn.style, {
+      position: 'static',
+      marginBottom: '8px',
+      width: '100%'
+    });
+    raceBtn.parentElement.parentElement.insertBefore(custBtn, raceBtn.parentElement);
+  }
+
   if (typeof save.mode !== 'string') save.mode = 'campaign';
   if (typeof save.diff !== 'string') save.diff = 'pro';
   if (!save.ghosts) save.ghosts = {};
@@ -407,15 +446,15 @@ function renderMenu() {
   const uList = document.getElementById('upgrade-list');
   if (uList) {
     uList.innerHTML = '';
-    ['engine', 'tires', 'nitro'].forEach(key => {
-      const lvl = save.upg[key], cost = lvl * 250;
+    new Array('engine', 'tires', 'nitro').forEach(key => {
+      const lvl = Reflect.get(save.upg, key), cost = lvl * 250;
       const d = document.createElement('div');
       d.className = 'card';
       d.innerHTML = `<b>${key.toUpperCase()} Lv.${lvl}</b><br>${lvl >= 5 ? 'MAX' : '$' + cost}`;
       d.onclick = () => {
         if (lvl < 5 && save.cash >= cost) {
           save.cash -= cost;
-          save.upg[key]++;
+          Reflect.set(save.upg, key, lvl + 1);
           saveGame();
           renderMenu();
         }
@@ -438,12 +477,11 @@ function renderMenu() {
     });
   }
 }
-
 function bindPad(id, key) {
   const el = document.getElementById(id);
   if (!el) return;
-  const on = e => { e.preventDefault(); sfx.unlock(); input[key] = true; };
-  const off = e => { e.preventDefault(); input[key] = false; };
+  const on = e => { e.preventDefault(); sfx.unlock(); Reflect.set(input, key, true); };
+  const off = e => { e.preventDefault(); Reflect.set(input, key, false); };
   el.addEventListener('touchstart', on, { passive: false });
   el.addEventListener('touchend', off, { passive: false });
   el.addEventListener('touchcancel', off, { passive: false });
@@ -458,9 +496,35 @@ bindPad('btn-brake', 'brake');
 
 function syncNitroBtn() {
   const nb = document.getElementById('btn-nitro');
+  const p = race ? (race.player || race.trucks?.at(0)) : null;
+
+  let raw = p ? (p.nitro ?? p.boost ?? p.n2o ?? 100) : 100;
+  if (raw > 0 && raw <= 1 && (p?.maxNitro ?? 100) > 1) raw *= 100;
+  const pct = Math.max(0, Math.min(100, raw));
+
+  if (pct <= 0.5 && input.nitro) {
+    input.nitro = false;
+  }
+
+  const hudBar = document.getElementById('nitro-bar') || document.getElementById('hud-nitro') || document.getElementById('nitro-fill');
+  if (hudBar) {
+    if (hudBar.tagName === 'PROGRESS') {
+      hudBar.value = pct;
+    } else {
+      hudBar.style.width = `${pct}%`;
+    }
+  }
+
   if (!nb) return;
   nb.style.boxShadow = input.nitro ? '0 0 14px #38bdf8' : '';
   nb.style.borderColor = input.nitro ? '#38bdf8' : '';
+
+  const innerFill = nb.querySelector('.fill, .bar, div');
+  if (innerFill && innerFill !== hudBar) {
+    innerFill.style.width = `${pct}%`;
+  } else {
+    nb.style.background = `linear-gradient(90deg, #0284c7 ${pct}%, rgba(15, 23, 42, 0.85) ${pct}%)`;
+  }
 }
 
 const nitroBtn = document.getElementById('btn-nitro');
@@ -468,7 +532,9 @@ if (nitroBtn) {
   const toggleNitro = e => {
     e.preventDefault();
     sfx.unlock();
-    if (race && race.player && (race.player.nitro || 0) <= 1) {
+    const playerTruck = race ? (race.player || race.trucks?.at(0)) : null;
+    const lvl = playerTruck ? (playerTruck.nitro ?? playerTruck.boost ?? 100) : 100;
+    if (lvl <= 1) {
       input.nitro = false;
     } else {
       input.nitro = !input.nitro;
@@ -508,6 +574,7 @@ window.addEventListener('deviceorientation', e => {
     input.tilt = sign * Math.pow((Math.abs(g) - 9) / 34, 1.35);
   }
 });
+
 const tiltBtn = document.getElementById('btn-tilt');
 if (tiltBtn) {
   tiltBtn.onclick = async () => {
@@ -538,13 +605,202 @@ if (resetBtn) {
     location.reload();
   };
 }
-
 function getShowdownWinner(p1Rank, p1Time, p2Rank, p2Time) {
   if (p1Rank < p2Rank) return `P1 WINS SHOWDOWN! (#${p1Rank} vs #${p2Rank})`;
   if (p2Rank < p1Rank) return `P2 WINS SHOWDOWN! (#${p2Rank} vs #${p1Rank})`;
   if (p1Time < p2Time) return `P1 WINS BY ${(p2Time - p1Time).toFixed(1)}s!`;
   if (p2Time < p1Time) return `P2 WINS BY ${(p1Time - p2Time).toFixed(1)}s!`;
   return `SHOWDOWN TIE! (#${p1Rank} | ${p1Time.toFixed(1)}s)`;
+}
+
+function lerpAngle(a, b, t) {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+function setupNetworkSync(trucks) {
+  if (typeof Net === 'undefined' || typeof Net.startSyncLoop !== 'function') return;
+  remotePeers.clear();
+
+  Net.startSyncLoop(
+    () => {
+      const p = race ? (race.player || race.trucks?.at(0)) : null;
+      if (!p) return null;
+      return {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        yaw: p.yaw,
+        speed: p.speed,
+        lap: p.lap || 1,
+        seg: p.seg || 0,
+        progress: p.progress || 0,
+        nitro: input.nitro && (p.nitro || 0) > 0,
+        truckIdx: save.truck
+      };
+    },
+    (peerId, data) => {
+      if (!race || !data) return;
+
+      let assignedTruck = remotePeers.get(peerId);
+      if (!assignedTruck) {
+        assignedTruck = trucks.find(t => !t.isPlayer && !t.isRemote);
+        if (!assignedTruck) return;
+
+        assignedTruck.isRemote = true;
+        assignedTruck.peerId = peerId;
+        assignedTruck.aiSkill = 0;
+        assignedTruck.ghostData = null;
+
+        assignedTruck._origUpdate = assignedTruck.update;
+        assignedTruck.update = function() {};
+
+        assignedTruck.x = data.x;
+        assignedTruck.y = data.y;
+        assignedTruck.z = data.z;
+        assignedTruck.yaw = data.yaw;
+
+        remotePeers.set(peerId, assignedTruck);
+        showPopup('ONLINE PLAYER JOINED!', 1500);
+      }
+
+      assignedTruck.netTarget = {
+        x: data.x,
+        y: data.y,
+        z: data.z,
+        yaw: data.yaw,
+        speed: data.speed || 0,
+        lap: data.lap || 1,
+        seg: data.seg || 0,
+        progress: data.progress || 0,
+        nitro: !!data.nitro
+      };
+    }
+  );
+}
+
+function interpolateRemoteTrucks(dt) {
+  if (!race || remotePeers.size === 0) return;
+  const smooth = Math.min(1, dt * 14);
+
+  remotePeers.forEach((t) => {
+    if (!t.netTarget) return;
+    const trg = t.netTarget;
+
+    const predX = trg.x + Math.sin(trg.yaw) * trg.speed * dt * 0.5;
+    const predZ = trg.z + Math.cos(trg.yaw) * trg.speed * dt * 0.5;
+
+    t.x += (predX - t.x) * smooth;
+    t.y += (trg.y - t.y) * smooth;
+    t.z += (predZ - t.z) * smooth;
+    t.yaw = lerpAngle(t.yaw, trg.yaw, smooth);
+    t.speed = trg.speed;
+    t.lap = trg.lap;
+    t.seg = trg.seg;
+    t.progress = trg.progress;
+    t.nitroActive = trg.nitro;
+  });
+}
+
+function handleRaceFinish(result) {
+  const rank = typeof result === 'object' ? result.rank : result;
+  const earned = typeof result === 'object' ? (result.earned || 0) : 0;
+  const recordedGhost = typeof result === 'object' ? result.ghost : null;
+
+  sfx.stopEngine();
+  input.nitro = false;
+  syncNitroBtn();
+  const finishTime = (typeof result === 'object' && result.time) ? result.time : showdown.raceTimer;
+  const trackIdx = save.mode === 'campaign' ? save.stage : save.track;
+  const isOnline = typeof Net !== 'undefined' && Net.isConnected;
+  const onlineBtn = document.getElementById('btn-open-online');
+
+  if (recordedGhost && recordedGhost.length > 20) {
+    Reflect.set(save.ghosts, trackIdx, recordedGhost);
+  }
+
+  if (!isOnline && save.mode === 'multi') {
+    if (mpTurn === 1) {
+      showdown.p1Rank = rank;
+      showdown.p1Time = finishTime;
+      if (recordedGhost && recordedGhost.length > 20) {
+        save.ghosts._p1Showdown = recordedGhost;
+      }
+      saveGame();
+      mpTurn = 2;
+      showPopup(`P1 FINISHED #${rank} (${finishTime.toFixed(1)}s)! PASS TO P2`, 2600);
+      setTimeout(() => { if (race) startRace(); }, 2700);
+      return;
+    } else {
+      const resultMsg = getShowdownWinner(showdown.p1Rank, showdown.p1Time, rank, finishTime);
+      delete save.ghosts._p1Showdown;
+      mpTurn = 1;
+      const prize = (rank === 1 ? 350 : 150) + earned;
+      save.cash += prize;
+      saveGame();
+      showPopup(`${resultMsg} +$${prize}`, 3200);
+      setTimeout(() => {
+        race = null;
+        document.getElementById('btn-pause').style.display = 'none';
+        if (onlineBtn) onlineBtn.style.display = 'block';
+        document.getElementById('hud')?.classList.add('hidden');
+        document.getElementById('menu')?.classList.remove('hidden');
+        renderMenu();
+      }, 3300);
+      return;
+    }
+  }
+
+  const prizes = new Array(300, 180, 100, 50);
+  const prize = (prizes.at(rank - 1) || 60) + earned;
+  save.cash += prize;
+
+  let msg = `FINISHED #${rank}! +$${prize}`;
+  if (save.mode === 'campaign' && rank === 1) {
+    if (save.stage < 2) {
+      save.stage++;
+      save.track = save.stage;
+      msg = `STAGE CLEARED! UNLOCKED STAGE ${save.stage + 1} (+$${prize})`;
+    } else {
+      msg = `WORLD CHAMPION! +$${prize}`;
+    }
+  }
+
+  saveGame();
+  showPopup(msg, 2800);
+
+  setTimeout(() => {
+    race = null;
+    remotePeers.clear();
+    if (typeof Net !== 'undefined' && Net.stopSyncLoop) Net.stopSyncLoop();
+    document.getElementById('btn-pause').style.display = 'none';
+    if (onlineBtn) onlineBtn.style.display = 'block';
+    document.getElementById('hud')?.classList.add('hidden');
+    document.getElementById('menu')?.classList.remove('hidden');
+    renderMenu();
+  }, 2900);
+}
+function placeTruckOnTrack(world, truck, segOffset, lane) {
+  if (!world || !truck) return;
+  const pts = world.points || world.waypoints || world.track || world.nodes;
+  if (Array.isArray(pts) && pts.length > 1) {
+    const idx = ((Math.floor(segOffset) % pts.length) + pts.length) % pts.length;
+    const nextIdx = (idx + 1) % pts.length;
+    const p0 = pts[idx];
+    const p1 = pts[nextIdx];
+    const dx = p1.x - p0.x;
+    const dz = p1.z - p0.z;
+    const yaw = Math.atan2(dx, dz);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+
+    truck.seg = idx;
+    truck.yaw = yaw;
+    truck.x = p0.x + rx * lane;
+    truck.z = p0.z + rz * lane;
+    truck.y = typeof world.getHeight === 'function' ? world.getHeight(truck.x, truck.z) : (p0.y || 0);
+  }
 }
 
 function startRace() {
@@ -558,7 +814,12 @@ function startRace() {
   input.nitro = false;
   syncNitroBtn();
   document.getElementById('pause-modal').style.display = 'none';
-  document.getElementById('btn-pause').style.display = 'block';
+  const pauseBtn = document.getElementById('btn-pause');
+  pauseBtn.style.display = 'block';
+  pauseBtn.style.top = '48px';
+
+  const onlineBtn = document.getElementById('btn-open-online');
+  if (onlineBtn) onlineBtn.style.display = 'none';
 
   sfx.unlock();
   window._audioCtx = sfx.ctx;
@@ -568,10 +829,13 @@ function startRace() {
     showdown.p1Time = 0;
   }
 
+  const isOnline = typeof Net !== 'undefined' && Net.isConnected;
   const modeStr = String(save.mode || 'campaign').toUpperCase();
   const hudMode = document.getElementById('hud-mode');
   if (hudMode) {
-    if (modeStr === 'MULTI') {
+    if (isOnline) {
+      hudMode.textContent = 'ONLINE MULTIPLAYER';
+    } else if (modeStr === 'MULTI') {
       hudMode.textContent = mpTurn === 1 ? 'SHOWDOWN: P1' : `P2 (BEAT #${showdown.p1Rank} ${showdown.p1Time.toFixed(1)}s)`;
     } else {
       hudMode.textContent = modeStr;
@@ -581,130 +845,111 @@ function startRace() {
   document.getElementById('menu')?.classList.add('hidden');
   document.getElementById('hud')?.classList.remove('hidden');
 
+  if (typeof engine.resize === 'function') {
+    engine.resize();
+  }
+
   const trackIdx = save.mode === 'campaign' ? save.stage : save.track;
   const diffObj = DIFFS.find(d => d.id === save.diff) || DIFFS.at(1);
-  const ghostData = (save.mode === 'multi' && mpTurn === 2 && save.ghosts._p1Showdown)
+  const ghostData = (!isOnline && save.mode === 'multi' && mpTurn === 2 && save.ghosts._p1Showdown)
     ? save.ghosts._p1Showdown
-    : (save.diff === 'player' ? (save.ghosts[trackIdx] || null) : null);
+    : (!isOnline && save.diff === 'player' ? (Reflect.get(save.ghosts, trackIdx) || null) : null);
 
   const world = new World(trackIdx);
   const pSpec = TRUCKS.at(save.truck) || TRUCKS.at(0);
-  const trucks = [];
+  const trucks = new Array();
 
-  trucks.push(new Truck(world, {
-    isPlayer: true, lane: -5, segOffset: 2,
-    style: pSpec.style, bodyColor: pSpec.body, trimColor: pSpec.trim,
-    maxSpeed: (66 + save.upg.engine * 6) * pSpec.spd,
-    accel: (30 + save.upg.engine * 3.5) * pSpec.acc,
-    turnRate: 1.7 + save.upg.tires * 0.14,
-    nitroDrain: Math.max(10, 22 - save.upg.nitro * 2) / pSpec.nit
-  }));
+  const customPaint = typeof Customizer !== 'undefined' && Customizer.getPaint ? Customizer.getPaint(save.truck) : null;
 
-  const upgScale = 1 + (save.upg.engine - 1) * 0.045;
-  for (let i = 1; i <= 3; i++) {
-    const ai = TRUCKS.at((save.truck + i * 2) % TRUCKS.length);
-    trucks.push(new Truck(world, {
-      isPlayer: false, lane: i % 2 === 1 ? 5 : -5, segOffset: 2 + i,
-      style: ai.style, bodyColor: ai.body, trimColor: ai.trim,
-      maxSpeed: (62 + i * 2.5 + trackIdx * 2.5) * ai.spd * upgScale,
-      accel: 29 * upgScale,
-      turnRate: 1.9 + save.upg.tires * 0.08,
-      aiSkill: diffObj.skill,
-      ghostData: i === 1 ? ghostData : null
-    }));
+  const playerTruck = new Truck(world, {
+    isPlayer: true,
+    lane: -4.5,
+    segOffset: 2,
+    style: pSpec.style,
+    bodyColor: customPaint?.body || pSpec.body,
+    trimColor: customPaint?.trim || pSpec.trim,
+    spdMult: pSpec.spd,
+    accMult: pSpec.acc,
+    nitMult: pSpec.nit,
+    upgrades: save.upg
+  });
+  if (playerTruck.x === 0 && playerTruck.z === 0) {
+    placeTruckOnTrack(world, playerTruck, 2, -4.5);
   }
+  trucks.push(playerTruck);
 
-  const s0 = world.sampleAt(2);
-  engine.cam.x = s0.x - Math.sin(s0.yaw) * 16.5;
-  engine.cam.y = s0.y + 7.4;
-  engine.cam.z = s0.z - Math.cos(s0.yaw) * 16.5;
-  engine.cam.yaw = s0.yaw;
-
-  race = new RaceManager(world, trucks, showPopup, (a, b) => {
-    sfx.stopEngine();
-    input.nitro = false;
-    syncNitroBtn();
-    document.getElementById('btn-pause').style.display = 'none';
-    const isObj = a && typeof a === 'object';
-    const rank = isObj ? a.rank : a;
-    const earned = isObj ? a.earned : b;
-    const runTime = isObj && a.time ? Number(a.time) : Number(showdown.raceTimer.toFixed(1));
-
-    save.cash += earned;
-
-    const rec = trucks.at(0)?.recordedSamples;
-    if (Array.isArray(rec) && rec.length > 20) {
-      save.ghosts[trackIdx] = rec.slice(-260);
-      if (save.mode === 'multi' && mpTurn === 1) save.ghosts._p1Showdown = rec.slice(-260);
+  const lanes = [-1.5, 1.5, 4.5];
+  let aiCount = 0;
+  TRUCKS.forEach((spec, idx) => {
+    if (idx === save.truck || aiCount >= 3) return;
+    const isGhost = aiCount === 0 && !!ghostData;
+    const segOff = 2 - (aiCount + 1) * 0.6;
+    const aiTruck = new Truck(world, {
+      isPlayer: false,
+      lane: lanes[aiCount],
+      segOffset: segOff,
+      style: spec.style,
+      bodyColor: spec.body,
+      trimColor: spec.trim,
+      spdMult: spec.spd,
+      accMult: spec.acc,
+      nitMult: spec.nit,
+      aiSkill: diffObj.skill,
+      ghostData: isGhost ? ghostData : null
+    });
+    if (aiTruck.x === 0 && aiTruck.z === 0) {
+      placeTruckOnTrack(world, aiTruck, segOff, lanes[aiCount]);
     }
+    trucks.push(aiTruck);
+    aiCount++;
+  });
 
-    if (save.mode === 'campaign' && rank <= 2) {
-      save.stage = (save.stage + 1) % 3;
-      save.track = save.stage;
-    }
-    saveGame();
+  race = new RaceManager(world, trucks, showPopup, handleRaceFinish, sfx);
+  race.player = trucks.at(0);
 
-    if (save.mode === 'multi' && mpTurn === 1) {
-      showdown.p1Rank = rank;
-      showdown.p1Time = runTime;
-      showPopup(`P1 FINISHED #${rank} IN ${runTime.toFixed(1)}s! PASS TO P2`, 2600);
-      setTimeout(() => { mpTurn = 2; startRace(); }, 2700);
-      return;
-    }
-
-    if (save.mode === 'multi' && mpTurn === 2) {
-      const verdict = getShowdownWinner(showdown.p1Rank, showdown.p1Time, rank, runTime);
-      showPopup(`${verdict} +$${earned}`, 3600);
-    } else {
-      showPopup(`FINISHED #${rank}! ${runTime.toFixed(1)}s | +$${earned}`, 2500);
-    }
-
-    setTimeout(() => {
-      mpTurn = 1;
-      delete save.ghosts._p1Showdown;
-      saveGame();
-      race = null;
-      document.getElementById('hud')?.classList.add('hidden');
-      document.getElementById('menu')?.classList.remove('hidden');
-      renderMenu();
-    }, save.mode === 'multi' ? 3700 : 2600);
-  }, sfx);
+  if (isOnline) setupNetworkSync(trucks);
+  lastTime = performance.now();
 }
-
-const raceBtn = document.getElementById('btn-race');
-if (raceBtn) raceBtn.onclick = startRace;
 
 function loop(now) {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
-  lastTime = now;
-  if (race && race.player) {
-    if (!isPaused) {
-      showdown.raceTimer += dt;
-      race.update(dt, engine, input);
-    }
-    race.render(engine);
-
-    const p = race.player;
-    if ((p.nitro || 0) <= 0.5 && input.nitro) {
-      input.nitro = false;
-      syncNitroBtn();
-    }
-    sfx.updateEngine(p.speed || 0, input.nitro && (p.nitro || 0) > 0, isPaused);
-
-    const posEl = document.getElementById('hud-pos');
-    const lapEl = document.getElementById('hud-lap');
-    const cashEl = document.getElementById('hud-cash');
-    const mphEl = document.getElementById('hud-mph');
-    const nitroEl = document.getElementById('nitro-fill');
-
-    if (posEl) posEl.textContent = `${race.getRank()}/4`;
-    if (lapEl) lapEl.textContent = `${Math.min(3, p.lap || 1)}/3`;
-    if (cashEl) cashEl.textContent = save.cash + (race.raceCash || 0);
-    if (mphEl) mphEl.textContent = Math.round((p.speed || 0) * 1.45);
-    if (nitroEl) nitroEl.style.width = `${Math.round(p.nitro || 0)}%`;
-  }
   requestAnimationFrame(loop);
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+  lastTime = now;
+
+  if (!race || isPaused) {
+    return;
+  }
+
+  showdown.raceTimer += dt;
+  interpolateRemoteTrucks(dt);
+
+  const player = race.player || race.trucks?.at(0);
+  if (!player) return;
+
+  if ((player.nitro ?? 0) <= 0) {
+    input.nitro = false;
+  }
+
+  if (typeof race.update === 'function') {
+    race.update(dt, engine, input);
+  }
+  if (typeof race.render === 'function') {
+    race.render(engine);
+  }
+
+  const isNitroActive = Boolean(input && input.nitro && (player.nitro ?? 0) > 0);
+  sfx.updateEngine(player.speed || 0, isNitroActive, isPaused);
+  syncNitroBtn();
 }
+
+window.addEventListener('resize', () => {
+  if (engine && typeof engine.resize === 'function') engine.resize();
+});
+
+document.getElementById('btn-race')?.addEventListener('click', () => {
+  sfx.unlock();
+  startRace();
+});
 
 renderMenu();
 requestAnimationFrame(loop);

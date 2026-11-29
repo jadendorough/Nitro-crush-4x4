@@ -100,7 +100,7 @@ class Engine3D {
       { keys: '0473', shade: 0.80 }
     ];
     for (const f of faces) {
-      const quad = f.keys.split('').map(k => v.at(Number(k)));
+      const quad = f.keys.split('').map(k => v[Number(k)]);
       this.addQuad(quad, this.shade(color, f.shade), layer);
     }
   }

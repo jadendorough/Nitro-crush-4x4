@@ -1,5 +1,3 @@
-// multiplayer.js - PeerJS Room Hosting & Live 1v1 Sync
-
 class MultiplayerManager {
   constructor() {
     this.peer = null;
@@ -9,6 +7,17 @@ class MultiplayerManager {
     this.roomCode = '';
     this.remoteState = null;
     this.onMatchReady = null;
+    this.connectTimeout = null;
+
+    this.peerConfig = {
+      config: {
+        iceServers: [
+          { urls: 'stun:://google.com' },
+          { urls: 'stun:://google.com' },
+          { urls: 'stun:stun.relay.metered.ca:80' }
+        ]
+      }
+    };
   }
 
   generateCode() {
@@ -20,7 +29,7 @@ class MultiplayerManager {
     return code;
   }
 
-  hostRoom(localTruckId, trackId, modeId, onStatus) {
+  hostRoom(localTruckId, trackId, modeId, onStatus, customCode = '') {
     this.cleanup();
     if (typeof Peer === 'undefined') {
       onStatus('PeerJS offline - check internet connection.');
@@ -28,11 +37,13 @@ class MultiplayerManager {
     }
 
     this.isHost = true;
-    this.roomCode = this.generateCode();
-    const peerId = 'nitro4x4-' + this.roomCode;
-    onStatus('Creating room...');
+    const cleaned = (customCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    this.roomCode = cleaned.length >= 3 ? cleaned : this.generateCode();
 
-    this.peer = new Peer(peerId);
+    const peerId = 'nitro4x4-' + this.roomCode;
+    onStatus('Creating room ' + this.roomCode + '...');
+
+    this.peer = new Peer(peerId, this.peerConfig);
 
     this.peer.on('open', () => {
       onStatus('ROOM CODE: ' + this.roomCode + ' (Waiting for rival...)');
@@ -44,7 +55,11 @@ class MultiplayerManager {
     });
 
     this.peer.on('error', err => {
-      onStatus('Network error: ' + err.type);
+      if (err.type === 'unavailable-id') {
+        onStatus('Code "' + this.roomCode + '" is already in use. Pick another.');
+      } else {
+        onStatus('Network error: ' + err.type);
+      }
     });
   }
 
@@ -55,29 +70,39 @@ class MultiplayerManager {
       return;
     }
 
-    const cleanCode = (code || '').trim().toUpperCase();
-    if (cleanCode.length < 4) {
-      onStatus('Enter a valid 4-character code.');
+    const cleanCode = (code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleanCode.length < 3) {
+      onStatus('Enter a valid room code first.');
       return;
     }
 
     this.isHost = false;
     this.roomCode = cleanCode;
-    onStatus('Connecting to ' + cleanCode + '...');
+    onStatus('Joining ' + cleanCode + '...');
 
-    this.peer = new Peer();
+    this.peer = new Peer(this.peerConfig);
+
     this.peer.on('open', () => {
-      this.conn = this.peer.connect('nitro4x4-' + cleanCode);
+      this.conn = this.peer.connect('nitro4x4-' + cleanCode, { reliable: true });
       this.setupConnection(localTruckId, null, null, onStatus);
+
+      this.connectTimeout = setTimeout(() => {
+        if (!this.connected) {
+          onStatus('Could not reach room ' + cleanCode + '. Check code or Wi-Fi.');
+          this.cleanup();
+        }
+      }, 10000);
     });
 
     this.peer.on('error', err => {
-      onStatus('Could not find room ' + cleanCode + ' (' + err.type + ')');
+      clearTimeout(this.connectTimeout);
+      onStatus('Room "' + cleanCode + '" not found (' + err.type + ')');
     });
   }
 
   setupConnection(localTruckId, trackId, modeId, onStatus) {
     this.conn.on('open', () => {
+      clearTimeout(this.connectTimeout);
       this.connected = true;
       onStatus('Rival connected! Starting race...');
       this.conn.send({
@@ -100,6 +125,11 @@ class MultiplayerManager {
     this.conn.on('close', () => {
       this.connected = false;
       this.remoteState = null;
+      onStatus('Rival disconnected.');
+    });
+
+    this.conn.on('error', err => {
+      onStatus('Connection error: ' + err);
     });
   }
 
@@ -119,6 +149,7 @@ class MultiplayerManager {
   }
 
   cleanup() {
+    clearTimeout(this.connectTimeout);
     this.connected = false;
     this.remoteState = null;
     if (this.conn) {

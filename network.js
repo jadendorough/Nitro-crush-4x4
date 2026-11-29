@@ -11,9 +11,11 @@ window.Net = {
   onStartRace: null,
   onPlayerCount: null,
   joinTimer: null,
+  syncInterval: null,
 
   iceConfig: {
     iceServers: [
+      { urls: 'stun:://google.com' },
       { urls: 'stun:://google.com' },
       { urls: 'stun:://google.com' },
       {
@@ -25,8 +27,14 @@ window.Net = {
         urls: 'turn:openrelay.metered.ca:443',
         username: 'openrelayproject',
         credential: 'openrelayproject'
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
       }
-    ]
+    ],
+    iceCandidatePoolSize: 10
   },
 
   generateCode() {
@@ -50,7 +58,10 @@ window.Net = {
     this.roomCode = clean.length >= 2 ? clean : this.generateCode();
 
     if (onStatus) onStatus('Creating room ' + this.roomCode + '...');
-    this.peer = new Peer('nc4x4-' + this.roomCode, { config: this.iceConfig });
+    this.peer = new Peer('nc4x4-' + this.roomCode, {
+      debug: 1,
+      config: this.iceConfig
+    });
 
     this.peer.on('open', () => {
       if (onCodeReady) onCodeReady(this.roomCode);
@@ -70,7 +81,11 @@ window.Net = {
     });
 
     this.peer.on('error', (err) => {
-      if (onStatus) onStatus('Host Error (' + err.type + ') - Try another code!');
+      if (err.type === 'unavailable-id') {
+        if (onStatus) onStatus('Code taken! Try another code.');
+      } else if (onStatus) {
+        onStatus('Host Error (' + err.type + ') - Try again!');
+      }
     });
   },
 
@@ -84,7 +99,7 @@ window.Net = {
     });
 
     conn.on('data', (data) => {
-      if (data.type === 'state') {
+      if (data && data.type === 'state') {
         data.slot = conn.slot;
         this.remoteStates[conn.slot] = data;
         this.broadcast(data, conn.slot);
@@ -108,18 +123,23 @@ window.Net = {
     this.cleanup();
     this.isHost = false;
     this.roomCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (onStatus) onStatus('Joining ' + this.roomCode + '...');
-    this.peer = new Peer({ config: this.iceConfig });
+    if (onStatus) onStatus('Connecting to ' + this.roomCode + '...');
+    this.peer = new Peer({
+      debug: 1,
+      config: this.iceConfig
+    });
 
     this.joinTimer = setTimeout(() => {
       if (!this.isOnline && onStatus) {
-        onStatus('No response from ' + this.roomCode + ' — make sure Host created it first!');
+        onStatus('Timed out joining ' + this.roomCode + ' — try same Wi-Fi or check code!');
       }
-    }, 6000);
+    }, 15000);
 
     this.peer.on('open', () => {
       this.hostConn = this.peer.connect('nc4x4-' + this.roomCode, { reliable: true });
+
       this.hostConn.on('data', (data) => {
+        if (!data) return;
         if (data.type === 'full') {
           clearTimeout(this.joinTimer);
           if (onStatus) onStatus('Room is full (4/4)!');
@@ -138,10 +158,12 @@ window.Net = {
           this.remoteStates[data.slot] = data;
         }
       });
+
       this.hostConn.on('error', () => {
         clearTimeout(this.joinTimer);
         if (onStatus) onStatus('Connection failed - Check code!');
       });
+
       this.hostConn.on('close', () => {
         clearTimeout(this.joinTimer);
         if (onStatus) onStatus('Host closed room');
@@ -161,24 +183,47 @@ window.Net = {
 
   startOnlineRace(trackIdx) {
     if (!this.isHost) return;
-    const payload = { type: 'start', trackIdx, fairMode: this.fairMode, totalPlayers: this.conns.length + 1 };
+    const payload = {
+      type: 'start',
+      trackIdx,
+      fairMode: this.fairMode,
+      totalPlayers: this.conns.length + 1
+    };
     this.broadcast(payload);
     if (this.onStartRace) this.onStartRace(payload);
   },
 
   broadcast(payload, skipSlot = -1) {
-    this.conns.forEach(c => { if (c.open && c.slot !== skipSlot) c.send(payload); });
+    this.conns.forEach(c => {
+      if (c.open && c.slot !== skipSlot) c.send(payload);
+    });
   },
 
   sendState(state) {
+    if (!this.isOnline) return;
     state.type = 'state';
     state.slot = this.mySlot;
     if (this.isHost) this.broadcast(state);
     else if (this.hostConn && this.hostConn.open) this.hostConn.send(state);
   },
 
+  startSyncLoop(getMyTruckState, onRemoteUpdate) {
+    clearInterval(this.syncInterval);
+    this.syncInterval = setInterval(() => {
+      if (!this.isOnline) return;
+      if (getMyTruckState) {
+        const myState = getMyTruckState();
+        if (myState) this.sendState(myState);
+      }
+      if (onRemoteUpdate) {
+        onRemoteUpdate(this.remoteStates);
+      }
+    }, 50);
+  },
+
   cleanup() {
     clearTimeout(this.joinTimer);
+    clearInterval(this.syncInterval);
     this.conns.forEach(c => c.close());
     this.conns = [];
     if (this.hostConn) { this.hostConn.close(); this.hostConn = null; }
