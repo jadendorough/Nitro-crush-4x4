@@ -19,10 +19,10 @@ class RaceManager {
   update(dt, engine, input) {
     if (this.finished) return;
     this.elapsed += dt;
-
     for (const t of this.trucks) {
       t.update(dt, this.world, input, this.player.segProgress);
     }
+
 
     if (this.sfx) {
       const n2o = input.nitro && this.player.nitro > 2 && !input.brake;
