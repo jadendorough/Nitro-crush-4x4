@@ -1,21 +1,14 @@
 window.OnlineMenu = (function () {
-  let peer = null;
-  const peers = new Map();
+  const DB_URL = 'https://nitro-crush-4x4-default-rtdb.firebaseio.com';
+
+  const myId = 'p_' + Math.random().toString(36).substring(2, 8);
+  const myName = 'Racer-' + myId.slice(-3).toUpperCase();
   const roster = new Map();
   let isHost = false;
   let activeCode = '';
-  let myName = 'Player';
   let myIndex = 0;
-
-  const PUBLIC_SLOTS = ['OPEN1', 'OPEN2', 'OPEN3', 'OPEN4'];
-  const ICE_CFG = {
-    config: {
-      iceServers: [
-        { urls: 'stun:://google.com' },
-        { urls: 'stun:://google.com' }
-      ]
-    }
-  };
+  let roomStream = null;
+  let stateStream = null;
 
   function setStatus(msg) {
     const el = document.getElementById('om-status');
@@ -36,164 +29,164 @@ window.OnlineMenu = (function () {
       </div>`).join('');
   }
 
-  function syncLobby() {
-    if (!isHost) return;
-    let idx = 1;
-    roster.forEach((p, id) => {
-      if (id !== peer.id) p.index = idx++;
+  function closeStreams() {
+    if (roomStream) { roomStream.close(); roomStream = null; }
+    if (stateStream) { stateStream.close(); stateStream = null; }
+  }
+
+  function dbSet(path, data) {
+    return fetch(`${DB_URL}/${path}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
     });
-    const list = Array.from(roster.entries());
-    broadcast({ _sys: 'roster', list, code: activeCode });
+  }
+
+  function dbPatch(path, data) {
+    return fetch(`${DB_URL}/${path}.json`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+  }
+  function watchRoom(code) {
+    closeStreams();
+    roomStream = new EventSource(`${DB_URL}/rooms/${code}.json`);
+    roomStream.addEventListener('put', (e) => applyRoomData(JSON.parse(e.data).data));
+    roomStream.addEventListener('patch', () => {
+      fetch(`${DB_URL}/rooms/${code}.json`).then(r => r.json()).then(applyRoomData);
+    });
+
+    stateStream = new EventSource(`${DB_URL}/states/${code}.json`);
+    const handleState = (e) => {
+      const msg = JSON.parse(e.data);
+      if (!msg.data || typeof window.onOnlineData !== 'function') return;
+      if (msg.path === '/') {
+        Object.entries(msg.data).forEach(([pid, st]) => {
+          if (pid !== myId) window.onOnlineData(pid, st);
+        });
+      } else {
+        const pid = msg.path.replace('/', '');
+        if (pid !== myId) window.onOnlineData(pid, msg.data);
+      }
+    };
+    stateStream.addEventListener('put', handleState);
+    stateStream.addEventListener('patch', handleState);
+  }
+
+  function applyRoomData(room) {
+    if (!room || !room.players) return;
+    roster.clear();
+    const entries = Object.entries(room.players);
+    entries.forEach(([id, info], idx) => {
+      const pIndex = info.isHost ? 0 : idx;
+      roster.set(id, { ...info, index: pIndex });
+      if (id === myId) myIndex = pIndex;
+    });
     renderRoster();
-  }
+    setStatus(`In Lobby (${roster.size}/4) | Room: ${activeCode}`);
 
-  function broadcast(msg) {
-    peers.forEach((c) => { if (c.open) c.send(msg); });
-  }
+    const startBtn = document.getElementById('om-start');
+    if (startBtn) startBtn.style.display = isHost ? 'inline-block' : 'none';
 
-  function handleSys(conn, d) {
-    if (d._sys === 'hello' && isHost) {
-      roster.set(conn.peer, { name: d.name || 'Racer', isHost: false, index: peers.size });
-      syncLobby();
-      setStatus(`Connected (${roster.size}/4) | Room: ${activeCode}`);
-    } else if (d._sys === 'roster') {
-      roster.clear();
-      d.list.forEach(([id, info]) => {
-        roster.set(id, info);
-        if (peer && id === peer.id) myIndex = info.index;
-      });
-      renderRoster();
-      setStatus(`In Lobby (${roster.size}/4) | Room: ${d.code}`);
-    } else if (d._sys === 'ping') {
-      conn.send({ _sys: 'pong', t: d.t });
-    } else if (d._sys === 'pong') {
-      setStatus(`✅ Working! Ping: ${Date.now() - d.t}ms`);
-    } else if (d._sys === 'start') {
+    if (room.started) {
       const modal = document.getElementById('om-modal');
       if (modal) modal.style.display = 'none';
-      if (typeof window.onOnlineStart === 'function') window.onOnlineStart(d.payload);
+      if (typeof window.onOnlineStart === 'function') {
+        window.onOnlineStart(room.payload || { track: 0 });
+      }
     }
   }
 
-  function wireConn(conn) {
-    conn.on('open', () => {
-      peers.set(conn.peer, conn);
-      if (!isHost) {
-        conn.send({ _sys: 'hello', name: myName });
-      }
-      const pingBtn = document.getElementById('om-ping');
-      if (pingBtn) pingBtn.style.display = 'inline-block';
-      const startBtn = document.getElementById('om-start');
-      if (startBtn && isHost) startBtn.style.display = 'inline-block';
-    });
-
-    conn.on('data', (d) => {
-      if (d && d._sys) return handleSys(conn, d);
-      if (typeof window.onOnlineData === 'function') window.onOnlineData(conn.peer, d);
-    });
-
-    conn.on('close', () => {
-      peers.delete(conn.peer);
-      roster.delete(conn.peer);
-      if (isHost) syncLobby();
-      renderRoster();
-      setStatus(`Player left (${roster.size}/4)`);
-    });
-  }
-
-  function resetPeer() {
-    if (peer) peer.destroy();
-    peers.clear();
-    roster.clear();
-    renderRoster();
-  }
-
-  function createLobby(customInput, isPublic = true) {
-    if (typeof Peer === 'undefined') return setStatus('Error: PeerJS missing in index.html');
-    resetPeer();
+  async function createLobby(customInput) {
+    closeStreams();
     isHost = true;
     myIndex = 0;
 
     let code = (customInput || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (!code) {
-      code = isPublic
-        ? PUBLIC_SLOTS[Math.floor(Math.random() * PUBLIC_SLOTS.length)]
-        : Math.random().toString(36).substring(2, 6).toUpperCase();
-    }
+    if (!code) code = Math.random().toString(36).substring(2, 6).toUpperCase();
     activeCode = code;
     setStatus('Creating room ' + code + '...');
 
-    peer = new Peer('nc4x4-' + code, ICE_CFG);
-    peer.on('open', (id) => {
-      myName = 'Host-' + id.slice(-3).toUpperCase();
-      roster.set(id, { name: myName, isHost: true, index: 0 });
-      renderRoster();
+    const roomData = {
+      code,
+      started: false,
+      createdAt: Date.now(),
+      players: {
+        [myId]: { name: 'Host-' + myId.slice(-3).toUpperCase(), isHost: true }
+      }
+    };
+
+    try {
+      await dbSet(`rooms/${code}`, roomData);
+      await dbSet(`states/${code}`, null);
       document.getElementById('om-active-code').textContent = 'ROOM: ' + code;
-      setStatus('Hosting! Waiting for players...');
-    });
-    peer.on('connection', wireConn);
-    peer.on('error', (e) => setStatus('Error: ' + e.type + ' (Code taken or offline)'));
+      watchRoom(code);
+    } catch (e) {
+      setStatus('Error creating room (Check internet)');
+    }
   }
 
-  function joinCode(code) {
-    if (typeof Peer === 'undefined') return setStatus('Error: PeerJS missing in index.html');
+  async function joinCode(code) {
     const clean = (code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!clean) return setStatus('Enter a room code first');
-    resetPeer();
+    closeStreams();
     isHost = false;
     activeCode = clean;
     setStatus('Joining ' + clean + '...');
 
-    peer = new Peer(ICE_CFG);
-    peer.on('open', (id) => {
-      myName = 'Racer-' + id.slice(-3).toUpperCase();
-      const conn = peer.connect('nc4x4-' + clean, { reliable: false });
-      wireConn(conn);
-      setTimeout(() => {
-        if (!conn.open) setStatus('No room found for "' + clean + '"');
-      }, 4500);
-    });
-    peer.on('error', (e) => setStatus('Join failed: ' + e.type));
-  }
-  function scanOrAutoJoin(skipCode = false) {
-    if (typeof Peer === 'undefined') return setStatus('Error: PeerJS missing in index.html');
-    const listEl = document.getElementById('om-open-list');
-    listEl.innerHTML = 'Scanning open rooms...';
-    resetPeer();
-
-    peer = new Peer(ICE_CFG);
-    peer.on('open', (id) => {
-      myName = 'Racer-' + id.slice(-3).toUpperCase();
-      let foundAny = false;
-      listEl.innerHTML = '';
-
-      PUBLIC_SLOTS.forEach((slot) => {
-        const probe = peer.connect('nc4x4-' + slot, { reliable: false });
-        probe.on('open', () => {
-          if (skipCode && !foundAny) {
-            foundAny = true;
-            isHost = false;
-            activeCode = slot;
-            wireConn(probe);
-            probe.send({ _sys: 'hello', name: myName });
-            document.getElementById('om-active-code').textContent = 'ROOM: ' + slot;
-            setStatus('Auto-joined ' + slot + '!');
-            return;
-          }
-          foundAny = true;
-          probe.close();
-          const btn = document.createElement('button');
-          btn.textContent = 'JOIN ' + slot;
-          btn.style.cssText = 'margin:3px;padding:6px 10px;background:#00aa66;color:#fff;border:none;border-radius:5px;cursor:pointer';
-          btn.onclick = () => joinCode(slot);
-          listEl.appendChild(btn);
-        });
+    try {
+      const res = await fetch(`${DB_URL}/rooms/${clean}.json`);
+      const room = await res.json();
+      if (!room || !room.players) {
+        return setStatus('No room found for "' + clean + '"');
+      }
+      if (Object.keys(room.players).length >= 4) {
+        return setStatus('Room "' + clean + '" is full (4/4)');
+      }
+      await dbPatch(`rooms/${clean}/players`, {
+        [myId]: { name: myName, isHost: false }
       });
+      document.getElementById('om-active-code').textContent = 'ROOM: ' + clean;
+      watchRoom(clean);
+    } catch (e) {
+      setStatus('Join failed (Check internet)');
+    }
+  }
+  async function scanOpenRooms(autoJoin = false) {
+    const listEl = document.getElementById('om-open-list');
+    listEl.textContent = 'Scanning open rooms...';
 
-      setTimeout(() => {
-        if (!foundAny) listEl.textContent = 'No open public rooms right now.';
-      }, 3000);
-    });
+    try {
+      const res = await fetch(`${DB_URL}/rooms.json`);
+      const rooms = await res.json();
+      listEl.innerHTML = '';
+      if (!rooms) {
+        listEl.textContent = 'No open rooms right now.';
+        return;
+      }
+
+      const openCodes = Object.entries(rooms)
+        .filter(([, r]) => r && !r.started && r.players && Object.keys(r.players).length < 4)
+        .map(([code]) => code);
+
+      if (!openCodes.length) {
+        listEl.textContent = 'No open rooms right now.';
+        return;
+      }
+
+      if (autoJoin) return joinCode(openCodes[0]);
+
+      openCodes.forEach((code) => {
+        const btn = document.createElement('button');
+        btn.textContent = 'JOIN ' + code;
+        btn.style.cssText = 'margin:3px;padding:6px 10px;background:#00aa66;color:#fff;border:none;border-radius:5px;cursor:pointer';
+        btn.onclick = () => joinCode(code);
+        listEl.appendChild(btn);
+      });
+    } catch (e) {
+      listEl.textContent = 'Scan failed.';
+    }
   }
 
   function buildUI() {
@@ -281,7 +274,6 @@ window.OnlineMenu = (function () {
       <div id="om-open-list" style="min-height:24px;color:#ccc;font-size:13px"></div>
       <div id="om-status" style="color:#00ffcc;min-height:20px;text-align:center;font-size:14px">Ready</div>
       <div style="display:flex;gap:8px;margin-top:4px">
-        <button id="om-ping" style="display:none;padding:8px 12px;background:#8844ff;color:#fff;border:none;border-radius:6px">📡 TEST PING</button>
         <button id="om-start" style="display:none;padding:8px 14px;background:#00cc44;color:#000;font-weight:bold;border:none;border-radius:6px">🏁 START RACE</button>
         <button id="om-close" style="padding:8px 16px">CLOSE</button>
       </div>
@@ -290,33 +282,30 @@ window.OnlineMenu = (function () {
     wrap.append(dragBtn, mainBtn, hideBtn);
     document.body.append(wrap, modal);
 
-    mainBtn.onclick = () => { modal.style.display = 'flex'; scanOrAutoJoin(false); };
+    mainBtn.onclick = () => { modal.style.display = 'flex'; scanOpenRooms(false); };
     document.getElementById('om-close').onclick = () => { modal.style.display = 'none'; };
-    document.getElementById('om-create').onclick = () => createLobby(document.getElementById('om-custom').value, true);
+    document.getElementById('om-create').onclick = () => createLobby(document.getElementById('om-custom').value);
     document.getElementById('om-join').onclick = () => joinCode(document.getElementById('om-search').value);
-    document.getElementById('om-quick').onclick = () => scanOrAutoJoin(true);
-    document.getElementById('om-scan').onclick = () => scanOrAutoJoin(false);
-    document.getElementById('om-ping').onclick = () => {
-      setStatus('Pinging...');
-      broadcast({ _sys: 'ping', t: Date.now() });
-    };
-    document.getElementById('om-start').onclick = () => {
-      broadcast({ _sys: 'start', payload: { track: 0 } });
-      modal.style.display = 'none';
-      if (typeof window.onOnlineStart === 'function') window.onOnlineStart({ track: 0 });
+    document.getElementById('om-quick').onclick = () => scanOpenRooms(true);
+    document.getElementById('om-scan').onclick = () => scanOpenRooms(false);
+    document.getElementById('om-start').onclick = async () => {
+      if (!activeCode) return;
+      await dbPatch(`rooms/${activeCode}`, { started: true, payload: { track: 0 } });
     };
   }
 
   window.addEventListener('DOMContentLoaded', buildUI);
 
+  let lastSend = 0;
   return {
-    broadcast,
-    sendState: (state) => broadcast({ type: 'state', index: myIndex, ...state }),
-    startRace: (payload) => broadcast({ _sys: 'start', payload }),
+    sendState: (state) => {
+      if (!activeCode || Date.now() - lastSend < 75) return;
+      lastSend = Date.now();
+      dbSet(`states/${activeCode}/${myId}`, { index: myIndex, ...state });
+    },
     isHost: () => isHost,
-    isConnected: () => peers.size > 0,
+    isConnected: () => roster.size > 1,
     getPlayerIndex: () => myIndex,
-    getRoster: () => Array.from(roster.values()),
-    peers
+    getRoster: () => Array.from(roster.values())
   };
 })();
