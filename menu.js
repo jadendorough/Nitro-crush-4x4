@@ -1,5 +1,5 @@
 window.OnlineMenu = (function () {
-  const DB_URL = 'https://nitro-crush-4x4-default-rtdb.firebaseio.com';
+  const DB_URL = 'https://firebaseio.com';
 
   const myId = 'p_' + Math.random().toString(36).substring(2, 8);
   const myName = 'Racer-' + myId.slice(-3).toUpperCase();
@@ -7,6 +7,9 @@ window.OnlineMenu = (function () {
   let isHost = false;
   let activeCode = '';
   let myIndex = 0;
+  let selectedTrack = 0;
+  let localSoloMode = false;
+  let raceLaunched = false;
   let roomStream = null;
   let stateStream = null;
 
@@ -25,7 +28,8 @@ window.OnlineMenu = (function () {
     box.innerHTML = Array.from(roster.values())
       .sort((a, b) => a.index - b.index)
       .map(p => `<div style="padding:3px 6px;border-bottom:1px solid #333">
-        🟢 <b>P${p.index + 1}:</b> ${p.name} ${p.isHost ? '<span style="color:#ffd700">(HOST)</span>' : ''}
+        ${p.isBot ? '🤖' : '🟢'} <b>P${p.index + 1}:</b> ${p.name}
+        ${p.isHost ? '<span style="color:#ffd700">(HOST)</span>' : ''}
       </div>`).join('');
   }
 
@@ -37,7 +41,6 @@ window.OnlineMenu = (function () {
   function dbSet(path, data) {
     return fetch(`${DB_URL}/${path}.json`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
   }
@@ -45,17 +48,67 @@ window.OnlineMenu = (function () {
   function dbPatch(path, data) {
     return fetch(`${DB_URL}/${path}.json`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
   }
+
+  function launchGameRace(trackIndex) {
+    const payload = {
+      track: trackIndex,
+      index: myIndex,
+      isHost,
+      roster: Array.from(roster.values())
+    };
+    if (typeof window.onOnlineStart === 'function') {
+      window.onOnlineStart(payload);
+      return;
+    }
+
+    // 1. Switch mode to QUICK RACE so track cards unlock
+    document.querySelectorAll('button, div, [role="button"]').forEach((el) => {
+      if (!el.closest('#om-modal') && el.textContent && el.textContent.includes('QUICK RACE')) {
+        el.click();
+      }
+    });
+
+    // 2. Click the selected track card
+    const trackNames = ['Mojave Desert', 'Red Rock Canyon', 'Glacier Peak'];
+    const targetName = trackNames[trackIndex] || trackNames;
+    setTimeout(() => {
+      document.querySelectorAll('button, div, [role="button"]').forEach((el) => {
+        if (el.id !== 'om-track' && !el.closest('#om-modal') && el.textContent.includes(targetName)) {
+          el.click();
+        }
+      });
+    }, 60);
+
+    // 3. Click the game's START RACE button
+    setTimeout(() => {
+      document.querySelectorAll('button, div, [role="button"]').forEach((btn) => {
+        if (btn.id !== 'om-start' && !btn.closest('#om-modal') && btn.textContent.includes('START RACE')) {
+          btn.click();
+        }
+      });
+    }, 150);
+  }
   function watchRoom(code) {
     closeStreams();
+    raceLaunched = false;
+
+    const refresh = () => {
+      fetch(`${DB_URL}/rooms/${code}.json`)
+        .then(r => r.json())
+        .then(applyRoomData)
+        .catch(() => {});
+    };
+
     roomStream = new EventSource(`${DB_URL}/rooms/${code}.json`);
-    roomStream.addEventListener('put', (e) => applyRoomData(JSON.parse(e.data).data));
-    roomStream.addEventListener('patch', () => {
-      fetch(`${DB_URL}/rooms/${code}.json`).then(r => r.json()).then(applyRoomData);
+    roomStream.addEventListener('put', (e) => {
+      const parsed = JSON.parse(e.data).data;
+      if (parsed && parsed.players) applyRoomData(parsed);
+      else refresh();
     });
+    roomStream.addEventListener('patch', refresh);
 
     stateStream = new EventSource(`${DB_URL}/states/${code}.json`);
     const handleState = (e) => {
@@ -84,17 +137,25 @@ window.OnlineMenu = (function () {
       if (id === myId) myIndex = pIndex;
     });
     renderRoster();
-    setStatus(`In Lobby (${roster.size}/4) | Room: ${activeCode}`);
+
+    const trackSel = document.getElementById('om-track');
+    if (trackSel && typeof room.track === 'number') {
+      selectedTrack = room.track;
+      trackSel.value = String(room.track);
+      trackSel.disabled = !isHost;
+    }
+
+    setStatus(`In Lobby (${roster.size}/4) | Room: ${activeCode}${localSoloMode ? ' [LOCAL]' : ''}`);
 
     const startBtn = document.getElementById('om-start');
     if (startBtn) startBtn.style.display = isHost ? 'inline-block' : 'none';
 
-    if (room.started) {
+    if (room.started && !raceLaunched) {
+      raceLaunched = true;
       const modal = document.getElementById('om-modal');
       if (modal) modal.style.display = 'none';
-      if (typeof window.onOnlineStart === 'function') {
-        window.onOnlineStart(room.payload || { track: 0 });
-      }
+      const payload = room.payload || { track: selectedTrack };
+      launchGameRace(payload.track ?? selectedTrack);
     }
   }
 
@@ -102,6 +163,7 @@ window.OnlineMenu = (function () {
     closeStreams();
     isHost = true;
     myIndex = 0;
+    localSoloMode = false;
 
     let code = (customInput || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!code) code = Math.random().toString(36).substring(2, 6).toUpperCase();
@@ -111,6 +173,7 @@ window.OnlineMenu = (function () {
     const roomData = {
       code,
       started: false,
+      track: selectedTrack,
       createdAt: Date.now(),
       players: {
         [myId]: { name: 'Host-' + myId.slice(-3).toUpperCase(), isHost: true }
@@ -123,7 +186,9 @@ window.OnlineMenu = (function () {
       document.getElementById('om-active-code').textContent = 'ROOM: ' + code;
       watchRoom(code);
     } catch (e) {
-      setStatus('Error creating room (Check internet)');
+      localSoloMode = true;
+      document.getElementById('om-active-code').textContent = 'SOLO ROOM: ' + code;
+      applyRoomData(roomData);
     }
   }
 
@@ -132,6 +197,7 @@ window.OnlineMenu = (function () {
     if (!clean) return setStatus('Enter a room code first');
     closeStreams();
     isHost = false;
+    localSoloMode = false;
     activeCode = clean;
     setStatus('Joining ' + clean + '...');
 
@@ -150,7 +216,7 @@ window.OnlineMenu = (function () {
       document.getElementById('om-active-code').textContent = 'ROOM: ' + clean;
       watchRoom(clean);
     } catch (e) {
-      setStatus('Join failed (Check internet)');
+      setStatus('Join failed (Offline in preview — tap CREATE to test 1P)');
     }
   }
   async function scanOpenRooms(autoJoin = false) {
@@ -185,7 +251,7 @@ window.OnlineMenu = (function () {
         listEl.appendChild(btn);
       });
     } catch (e) {
-      listEl.textContent = 'Scan failed.';
+      listEl.textContent = 'Preview offline — tap CREATE to test 1P race.';
     }
   }
 
@@ -259,6 +325,14 @@ window.OnlineMenu = (function () {
       <div id="om-roster" style="width:260px;min-height:60px;background:#181818;border:1px solid #444;border-radius:6px;padding:6px;font-size:13px">
         <div style="color:#888">No players in lobby yet</div>
       </div>
+      <div style="display:flex;align-items:center;gap:8px;font-size:14px">
+        <label for="om-track">Track:</label>
+        <select id="om-track" style="padding:6px;background:#222;color:#fff;border:1px solid #555;border-radius:5px">
+          <option value="0">Mojave Desert</option>
+          <option value="1">Red Rock Canyon</option>
+          <option value="2">Glacier Peak</option>
+        </select>
+      </div>
       <div style="display:flex;gap:6px">
         <input id="om-custom" maxlength="8" placeholder="CUSTOM CODE" style="padding:8px;width:130px;text-transform:uppercase;text-align:center">
         <button id="om-create" style="padding:8px 14px;background:#ff6600;color:#fff;border:none;border-radius:6px">CREATE</button>
@@ -288,24 +362,45 @@ window.OnlineMenu = (function () {
     document.getElementById('om-join').onclick = () => joinCode(document.getElementById('om-search').value);
     document.getElementById('om-quick').onclick = () => scanOpenRooms(true);
     document.getElementById('om-scan').onclick = () => scanOpenRooms(false);
+
+    document.getElementById('om-track').onchange = async (e) => {
+      selectedTrack = Number(e.target.value) || 0;
+      if (isHost && activeCode && !localSoloMode) {
+        await dbPatch(`rooms/${activeCode}`, { track: selectedTrack }).catch(() => {});
+      }
+    };
+
     document.getElementById('om-start').onclick = async () => {
       if (!activeCode) return;
-      await dbPatch(`rooms/${activeCode}`, { started: true, payload: { track: 0 } });
+      if (localSoloMode) {
+        modal.style.display = 'none';
+        launchGameRace(selectedTrack);
+        return;
+      }
+      await dbPatch(`rooms/${activeCode}`, {
+        started: true,
+        payload: { track: selectedTrack }
+      });
     };
   }
 
-  window.addEventListener('DOMContentLoaded', buildUI);
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', buildUI);
+  } else {
+    buildUI();
+  }
 
   let lastSend = 0;
   return {
     sendState: (state) => {
-      if (!activeCode || Date.now() - lastSend < 75) return;
+      if (!activeCode || localSoloMode || Date.now() - lastSend < 75) return;
       lastSend = Date.now();
       dbSet(`states/${activeCode}/${myId}`, { index: myIndex, ...state });
     },
     isHost: () => isHost,
     isConnected: () => roster.size > 1,
     getPlayerIndex: () => myIndex,
+    getTrack: () => selectedTrack,
     getRoster: () => Array.from(roster.values())
   };
 })();
